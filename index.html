@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="no">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Øveplan</title>
+<style>
+:root{color-scheme:light;--bg:#eef6ff;--card:#fff;--ink:#12365c;--blue:#1d6fd1;--line:#cfe2f7}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,sans-serif;padding:16px}
+main{max-width:760px;margin:auto}
+h1{color:var(--blue);margin:8px 0 16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:12px}
+label{display:block;font-size:14px;margin-bottom:8px}
+input,select{width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;font:inherit;color:inherit;background:#fff}
+button{font:inherit;border:0;border-radius:8px;padding:8px 14px;background:var(--blue);color:#fff;cursor:pointer}
+.nav{display:flex;justify-content:space-between;align-items:center}
+.grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px;margin-top:8px}
+.head{text-align:center;font-size:12px}
+.day{min-height:64px;border:1px solid var(--line);border-radius:6px;padding:3px;font-size:12px}
+.today{border:2px solid var(--blue)}
+.ev{display:block;width:100%;margin-top:2px;padding:2px;font-size:11px;border-radius:4px;color:var(--ink);text-align:left;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.g{background:#b9ebc4}.y{background:#ffe58a}.r{background:#ffb3ad}
+.test{border:2px solid var(--ink);font-weight:700}
+.done{opacity:.45;text-decoration:line-through}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:6px 0;padding:8px;border-radius:8px}
+#msg{margin:8px 0 0;font-size:14px}
+</style>
+</head>
+<body>
+<main>
+<h1>Øveplan</h1>
+
+<form class="card" id="form">
+  <label>Fag eller prøve<input id="name" required placeholder="F.eks. Matte, algebra"></label>
+  <label>Prøvedato<input id="date" type="date" required></label>
+  <label>Hvor vanskelig?
+    <select id="level">
+      <option value="g">🟢 Lett (2 økter)</option>
+      <option value="y">🟡 Middels (4 økter)</option>
+      <option value="r">🔴 Vanskelig, mye øving (6 økter)</option>
+    </select>
+  </label>
+  <button>Lag øveplan</button>
+  <p id="msg" role="status"></p>
+</form>
+
+<section class="card">
+  <div class="nav">
+    <button id="prev" aria-label="Forrige måned">‹</button>
+    <strong id="month"></strong>
+    <button id="next" aria-label="Neste måned">›</button>
+  </div>
+  <div class="grid" id="cal"></div>
+  <p>Trykk på en økt når du har gjort den. Ramme rundt betyr prøvedag.</p>
+</section>
+
+<section class="card">
+  <h2>Mine prøver</h2>
+  <div id="list"></div>
+</section>
+<section class="card">
+  <h2>Karakterutvikling</h2>
+  <form id="gform">
+    <label>Fag<input id="gsub" list="subs" required placeholder="F.eks. Matte"></label>
+    <datalist id="subs"></datalist>
+    <label>Dato<input id="gdate" type="date" required></label>
+    <label>Karakter (1–6)<input id="gval" type="number" min="1" max="6" step="1" required></label>
+    <button>Legg til karakter</button>
+  </form>
+  <label style="margin-top:12px">Vis fag<select id="pick"></select></label>
+  <div id="graph"></div>
+  <div id="glist"></div>
+</section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const KEY = 'oveplan';
+let tests = [];
+try { tests = JSON.parse(localStorage.getItem(KEY)) || []; } catch (e) {}
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(tests)); } catch (e) {} };
+const iso = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+const parse = s => { const [y,m,d] = s.split('-').map(Number); return new Date(y, m-1, d); };
+let view = new Date(); view.setDate(1);
+
+// Velger øvedager før prøven, helst dager med få andre økter
+function plan(testDate, count) {
+  const load = {};
+  tests.forEach(t => t.sessions.forEach(s => load[s.date] = (load[s.date] || 0) + 1));
+  const free = [];
+  const d = new Date(); d.setHours(0,0,0,0);
+  while (d < parse(testDate)) { free.push(iso(d)); d.setDate(d.getDate() + 1); }
+  // Se bare på de siste 14 dagene før prøven
+  const pool = free.slice(-14);
+  const picked = [];
+  while (picked.length < count && pool.length) {
+    const gap = day => Math.min(99, ...picked.map(p => Math.abs(parse(p) - parse(day)) / 864e5));
+    pool.sort((a,b) => (load[a]||0) - (load[b]||0) || gap(b) - gap(a) || b.localeCompare(a));
+    picked.push(pool.shift());
+  }
+  return picked.sort().map(date => ({date, done:false}));
+}
+
+function chip(text, cls, onClick) {
+  const b = document.createElement('button');
+  b.type = 'button'; b.className = 'ev ' + cls; b.textContent = text; b.title = text;
+  if (onClick) b.onclick = onClick;
+  return b;
+}
+
+function render() {
+  $('month').textContent = view.toLocaleDateString('nb-NO', {month:'long', year:'numeric'});
+  const cal = $('cal'); cal.innerHTML = '';
+  ['Man','Tir','Ons','Tor','Fre','Lør','Søn'].forEach(n => cal.insertAdjacentHTML('beforeend', `<div class="head">${n}</div>`));
+  const y = view.getFullYear(), m = view.getMonth();
+  for (let i = 0; i < (view.getDay()+6)%7; i++) cal.appendChild(document.createElement('div'));
+  for (let n = 1; n <= new Date(y, m+1, 0).getDate(); n++) {
+    const key = iso(new Date(y, m, n));
+    const cell = document.createElement('div');
+    cell.className = 'day' + (key === iso(new Date()) ? ' today' : '');
+    cell.textContent = n;
+    tests.forEach(t => {
+      t.sessions.filter(s => s.date === key).forEach(s =>
+        cell.appendChild(chip(t.name, t.level + (s.done ? ' done' : ''), () => { s.done = !s.done; save(); render(); })));
+      if (t.date === key) cell.appendChild(chip(t.name, t.level + ' test'));
+    });
+    cal.appendChild(cell);
+  }
+  const list = $('list'); list.innerHTML = tests.length ? '' : 'Legg inn din første prøve øverst.';
+  [...tests].sort((a,b) => a.date.localeCompare(b.date)).forEach(t => {
+    const row = document.createElement('div'); row.className = 'row ' + t.level;
+    const info = document.createElement('span');
+    info.textContent = `${t.name}, ${parse(t.date).toLocaleDateString('nb-NO')}: ${t.sessions.filter(s => s.done).length} av ${t.sessions.length} økter gjort`;
+    const del = document.createElement('button'); del.textContent = 'Slett';
+    del.onclick = () => { tests = tests.filter(x => x !== t); save(); render(); };
+    row.append(info, del); list.appendChild(row);
+  });
+}
+
+$('form').onsubmit = e => {
+  e.preventDefault();
+  const date = $('date').value, level = $('level').value;
+  const want = {g:2, y:4, r:6}[level];
+  const sessions = plan(date, want);
+  if (!sessions.length) { $('msg').textContent = 'Velg en prøvedato etter i dag.'; return; }
+  tests.push({name:$('name').value.trim(), date, level, sessions});
+  save();
+  $('msg').textContent = sessions.length < want ? `Kort tid: fikk bare plass til ${sessions.length} økter.` : 'Øveplanen er laget.';
+  view = parse(sessions[0].date); view.setDate(1);
+  $('form').reset(); render();
+};
+$('prev').onclick = () => { view.setMonth(view.getMonth()-1); render(); };
+$('next').onclick = () => { view.setMonth(view.getMonth()+1); render(); };
+
+let grades = [];
+try { grades = JSON.parse(localStorage.getItem('karakterer')) || []; } catch (e) {}
+const saveG = () => { try { localStorage.setItem('karakterer', JSON.stringify(grades)); } catch (e) {} };
+
+function drawGraph(selected) {
+  const subs = [...new Set(grades.map(g => g.sub))].sort();
+  const cur = subs.includes(selected) ? selected : (subs.includes($('pick').value) ? $('pick').value : subs[0]);
+  $('pick').innerHTML = ''; $('subs').innerHTML = '';
+  subs.forEach(n => { $('pick').add(new Option(n, n)); $('subs').appendChild(new Option(n, n)); });
+  if (cur) $('pick').value = cur;
+  const data = grades.filter(g => g.sub === cur).sort((a,b) => a.date.localeCompare(b.date));
+  const list = $('glist'); list.innerHTML = '';
+  if (!data.length) { $('graph').textContent = 'Legg til en karakter for å se grafen.'; return; }
+  const x = i => data.length === 1 ? 170 : 30 + i * 290 / (data.length - 1);
+  const y = v => 170 - (v - 1) * 30;
+  let svg = '<svg viewBox="0 0 340 200" width="100%" role="img" aria-label="Graf over karakterer" fill="#12365c" font-size="11">';
+  for (let v = 1; v <= 6; v++) svg += `<line x1="24" x2="330" y1="${y(v)}" y2="${y(v)}" stroke="#cfe2f7"/><text x="8" y="${y(v)+4}">${v}</text>`;
+  svg += `<polyline fill="none" stroke="#1d6fd1" stroke-width="3" points="${data.map((g,i) => x(i)+','+y(g.val)).join(' ')}"/>`;
+  data.forEach((g,i) => svg += `<circle cx="${x(i)}" cy="${y(g.val)}" r="5" fill="#1d6fd1"/>`);
+  const day = g => parse(g.date).toLocaleDateString('nb-NO', {day:'numeric', month:'short'});
+  svg += `<text x="24" y="192">${day(data[0])}</text>`;
+  if (data.length > 1) svg += `<text x="330" y="192" text-anchor="end">${day(data[data.length-1])}</text>`;
+  $('graph').innerHTML = svg + '</svg>';
+  data.forEach(g => {
+    const row = document.createElement('div'); row.className = 'row';
+    const info = document.createElement('span');
+    info.textContent = `${parse(g.date).toLocaleDateString('nb-NO')}: karakter ${g.val}`;
+    const del = document.createElement('button'); del.type = 'button'; del.textContent = 'Slett';
+    del.onclick = () => { grades = grades.filter(z => z !== g); saveG(); drawGraph(); };
+    row.append(info, del); list.appendChild(row);
+  });
+}
+$('gform').onsubmit = e => {
+  e.preventDefault();
+  const sub = $('gsub').value.trim();
+  if (!sub) return;
+  grades.push({sub, date: $('gdate').value, val: Number($('gval').value)});
+  saveG(); $('gform').reset(); drawGraph(sub);
+};
+$('pick').onchange = () => drawGraph();
+drawGraph();
+render();
+</script>
+</body>
+</html>
